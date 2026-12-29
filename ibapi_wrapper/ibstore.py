@@ -843,6 +843,7 @@ class IBStore(with_metaclass(MetaSingleton, object)):
         ('indcash', True),  # Treat IND codes as CASH elements
         ('broker', None),  # broker instance
         ('account', None),  # account to use for the broker
+        ('readytimeout', 10.0),
     )
 
     @classmethod
@@ -871,6 +872,7 @@ class IBStore(with_metaclass(MetaSingleton, object)):
         # Account list received
         self._event_managed_accounts = threading.Event()
         self._event_accdownload = threading.Event()
+        self._event_ready = threading.Event()
 
         self.dontreconnect = False  # for non-recoverable connect errors
 
@@ -952,6 +954,8 @@ class IBStore(with_metaclass(MetaSingleton, object)):
         while not self.reconnect(fromstart=True):  # reconnect should be an invariant
             store_logger.warning("Connect failed retrying after 5 seconds.....")
             time.sleep(5)
+        if not self._event_ready.wait(self.p.readytimeout):
+            raise ConnectionError("TWS sent no nextValidId")
 
         # Datas require some processing to kickstart data reception
         if data is None and broker is None:
@@ -1304,6 +1308,7 @@ class IBStore(with_metaclass(MetaSingleton, object)):
     def nextValidId(self, orderId):
         # Create a counter from the TWS notified value to apply to orders
         self.orderid = itertools.count(orderId)
+        self._event_ready.set()
 
     def nextOrderId(self):
         # Get the next ticker using next on the itertools.count made with the
