@@ -938,8 +938,6 @@ class IBStore(with_metaclass(MetaSingleton, object)):
         # todo - place this somewhere after the start method is called - and once data and broker are ready, then this should be invoked, otherwise there will be race conditions, and caller will need to pre-assign the broker to the store first
         self.apiThread = threading.Thread(target=self.conn.run, name="ibapi_run_thread", daemon=True)
         self.apiThread.start()
-        if not self._event_ready.wait(self.p.readytimeout):
-            raise ConnectionError("TWS sent no nextValidId")
 
     def set_logger_level(self):
         pass 
@@ -956,6 +954,8 @@ class IBStore(with_metaclass(MetaSingleton, object)):
         while not self.reconnect(fromstart=True):  # reconnect should be an invariant
             store_logger.warning("Connect failed retrying after 5 seconds.....")
             time.sleep(5)
+        if not self._event_ready.wait(self.p.readytimeout):
+            raise ConnectionError("TWS sent no nextValidId")
 
         # Datas require some processing to kickstart data reception
         if data is None and broker is None:

@@ -32,12 +32,14 @@ def test_store_waits_for_next_valid_id(monkeypatch):
     )
 
     store = IBStore(clientId=1)
+    store.start()
 
     assert store.nextOrderId() == 7
 
 
-def test_store_raises_without_next_valid_id(monkeypatch):
+def test_store_start_raises_without_next_valid_id(monkeypatch):
     monkeypatch.setattr(ibstore, "IBApi", fake_ibapi(lambda store: None))
+    store = IBStore(clientId=1, readytimeout=0.1)
 
     with pytest.raises(ConnectionError):
-        IBStore(clientId=1, readytimeout=0.1)
+        store.start()
