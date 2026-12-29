@@ -260,6 +260,7 @@ class IBData(with_metaclass(MetaIBData, DataBase)):
         ('what', None),  # historical - what to show
         ('useRTH', False),  # historical - download only Regular Trading Hours
         ('qcheck', 0.5),  # timeout in seconds (float) to check for events
+        ('backfilltimeout', 30.0),  # seconds to wait for the first backfill bar
         ('backfill_start', True),  # do backfilling at the start
         ('backfill', True),  # do backfilling when reconnecting
         ('backfill_from', None),  # additional data source to do backfill from
@@ -717,7 +718,8 @@ class IBData(with_metaclass(MetaIBData, DataBase)):
         try:
             # There is no historical data sometimes, especially when start the data during the closed market
             if not self._historical_get_data:
-                msg = self.qhist.get(timeout=self._qcheck)
+                timeout = self._qcheck if self.p.historical else self.p.backfilltimeout
+                msg = self.qhist.get(timeout=timeout)
             else:
                 self.logger.debug(f"SCOTT DEBUG _load_hist: {self._name} about to block on qhist.get() NO TIMEOUT")
                 msg = self.qhist.get()
@@ -734,8 +736,7 @@ class IBData(with_metaclass(MetaIBData, DataBase)):
                 self._hist_retry_times = None
                 return None  # end of historical
             else:
-                self.logger.warning(f"SCOTT DEBUG We didn't get backfill data in time, qcheck is {self._qcheck} {self._name}")
-                raise e  # let the caller handle the timeout
+                raise TimeoutError(f"{self._name}: no backfill data in {self.p.backfilltimeout:g} s") from e
             # Live is also wished - go for it
             self._state = self._ST_LIVE
             self._check_and_reset_live_historical_data_retry()
