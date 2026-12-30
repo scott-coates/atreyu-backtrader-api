@@ -341,6 +341,7 @@ class IBBroker(with_metaclass(MetaIBBroker, BrokerBase)):
         
         # subscribe position updates
         self.ib.reqPositions()
+        self.ib.reqExecutions()
 
     def stop(self):
         super(IBBroker, self).stop()
@@ -644,6 +645,8 @@ class IBBroker(with_metaclass(MetaIBBroker, BrokerBase)):
         self.executions[ex.execId] = ex
 
     def push_commission_and_fees_report(self, cfr):
+        if cfr.execId not in self.executions:
+            return
         with self._lock_orders:
             try:
                 ex = self.executions.pop(cfr.execId)

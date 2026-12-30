@@ -40,6 +40,7 @@ from ibapi.client import EClient
 from ibapi.wrapper import EWrapper
 from ibapi.contract import Contract
 from ibapi.common import TickAttrib
+from ibapi.execution import ExecutionFilter
 from enum import Enum, auto
 import logging
 import pytz
@@ -48,6 +49,7 @@ import tzlocal
 bytes = bstr  # py2/3 need for ibpy
 
 store_logger = logging.getLogger(__name__)
+LIVE_FILL = -1
 
 
 class ErrorMsg(object):
@@ -2053,11 +2055,18 @@ class IBStore(with_metaclass(MetaSingleton, object)):
     def completedOrders(self, msg):
         self.broker.push_completedorders(msg)
     
+    def reqExecutions(self):
+        mine = ExecutionFilter()
+        mine.clientId = self.clientId
+        self.conn.reqExecutions(self.nextTickerId(), mine)
+
     def execDetails(self, reqId, contract, execution):
         '''Receive execDetails'''
         execution.shares = float(execution.shares)
         execution.cumQty = float(execution.cumQty)
-        self.broker.push_execution(execution)
+        self.notifs.put((execution, (), {}))
+        if reqId == LIVE_FILL:  # answers to reqExecutions are already in the position
+            self.broker.push_execution(execution)
     
     def orderStatus(self, msg):
         '''Receive the event ``orderStatus``'''

@@ -5,6 +5,7 @@ from unittest.mock import MagicMock
 import backtrader as bt
 import pytest
 from backtrader import Order
+from ibapi.commission_and_fees_report import CommissionAndFeesReport
 from ibapi.contract import Contract
 from ibapi.order import Order as ApiOrder
 from ibapi.order_state import OrderState
@@ -62,3 +63,12 @@ def test_a_fill_on_a_rebuilt_order_updates_a_trade(broker, sell_2_at_2_50):
     trade.update(order, -2, 2.5, 5.0, 0.0, 0.0, comminfo=order.comminfo)
 
     assert (trade.size, trade.value) == (-2, 5.0)
+
+
+def test_a_commission_report_for_an_unknown_fill_is_ignored(broker, caplog):
+    report = CommissionAndFeesReport()
+    report.execId = "0002be7d.6b11c438.01.01"
+
+    broker.push_commission_and_fees_report(report)
+
+    assert caplog.records == []
