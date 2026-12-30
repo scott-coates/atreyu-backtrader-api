@@ -623,6 +623,8 @@ class IBBroker(with_metaclass(MetaIBBroker, BrokerBase)):
             exectype=EXEC_TYPES[order.orderType],
         )
         vars(ib_order).update(vars(order))  # ids, tif, ocaGroup, orderRef, trail
+        ib_order.orderId = msg.orderId
+        ib_order.addcomminfo(self.getcommissioninfo(ib_order.data))
         ib_order.contract = msg.contract
         ib_order.order_state = msg.orderState
         ib_order.status = Order.Accepted

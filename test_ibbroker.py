@@ -21,6 +21,7 @@ def broker():
     broker.ib.clientId = 13
     data = MagicMock(spec=IBData)
     data.tradecontract = Contract()
+    data.datetime = MagicMock(spec=bt.LineBuffer)
     broker.cerebro = MagicMock(spec=bt.Cerebro)
     broker.cerebro.datas = [data]
     broker.cerebro.runningstrats = [MagicMock(spec=bt.Strategy)]
@@ -30,7 +31,6 @@ def broker():
 @pytest.fixture
 def sell_2_at_2_50():
     order = ApiOrder()
-    order.orderId = 2
     order.clientId = 13
     order.action = "SELL"
     order.totalQuantity = Decimal(2)
@@ -52,3 +52,13 @@ def test_open_order_is_rebuilt_from_ibs_message(broker, sell_2_at_2_50):
     assert (order.orderId, order.size, order.price) == (2, -2, 2.5)
     assert (order.status, order.orderRef) == (Order.Accepted, "posplan_K4t9ZwX2bM/1")
     assert order.p.simulated is False
+
+
+def test_a_fill_on_a_rebuilt_order_updates_a_trade(broker, sell_2_at_2_50):
+    broker.rebuild_iborder_from_open_order(sell_2_at_2_50)
+    order = broker.get_notification()
+    trade = bt.Trade(data=broker.cerebro.datas[0])
+
+    trade.update(order, -2, 2.5, 5.0, 0.0, 0.0, comminfo=order.comminfo)
+
+    assert (trade.size, trade.value) == (-2, 5.0)
