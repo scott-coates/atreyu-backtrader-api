@@ -70,14 +70,20 @@ def fill():
 
 
 def test_a_requested_fill_reaches_strategies_but_not_the_position(store, fill):
-    store.execDetails(7, Contract(), fill)
+    store.reqExecutions()
+    [request] = store.conn.reqExecutions.call_args_list
+    req_id, execution_filter = request.args
+
+    store.execDetails(req_id, Contract(), fill)
 
     assert store.get_notifications() == [(fill, (), {})]
     assert store.broker.push_execution.call_args_list == []
+    assert execution_filter.clientId == 1
 
 
-def test_a_live_fill_reaches_strategies_and_the_position(store, fill):
-    store.execDetails(-1, Contract(), fill)
+@pytest.mark.parametrize("live_req_id", [-1, 0])
+def test_a_live_fill_reaches_strategies_and_the_position(store, fill, live_req_id):
+    store.execDetails(live_req_id, Contract(), fill)
 
     assert store.get_notifications() == [(fill, (), {})]
     assert store.broker.push_execution.call_args_list == [call(fill)]

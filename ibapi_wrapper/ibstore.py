@@ -49,7 +49,6 @@ import tzlocal
 bytes = bstr  # py2/3 need for ibpy
 
 store_logger = logging.getLogger(__name__)
-LIVE_FILL = -1
 
 
 class ErrorMsg(object):
@@ -908,6 +907,7 @@ class IBStore(with_metaclass(MetaSingleton, object)):
         self.positions = collections.defaultdict(Position)  # actual positions
 
         self._tickerId = itertools.count(self.REQIDBASE)  # unique tickerIds
+        self.executions_req_id = None
         self.orderid = None  # next possible orderid (will be itertools.count)
 
         self.cdetails = collections.defaultdict(list)  # hold cdetails requests
@@ -2058,14 +2058,15 @@ class IBStore(with_metaclass(MetaSingleton, object)):
     def reqExecutions(self):
         mine = ExecutionFilter()
         mine.clientId = self.clientId
-        self.conn.reqExecutions(self.nextTickerId(), mine)
+        self.executions_req_id = self.nextTickerId()
+        self.conn.reqExecutions(self.executions_req_id, mine)
 
     def execDetails(self, reqId, contract, execution):
         '''Receive execDetails'''
         execution.shares = float(execution.shares)
         execution.cumQty = float(execution.cumQty)
         self.notifs.put((execution, (), {}))
-        if reqId == LIVE_FILL:  # answers to reqExecutions are already in the position
+        if reqId != self.executions_req_id:  # requested fills are already in the position
             self.broker.push_execution(execution)
     
     def orderStatus(self, msg):
