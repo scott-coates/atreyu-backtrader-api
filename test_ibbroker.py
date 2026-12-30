@@ -72,3 +72,17 @@ def test_a_commission_report_for_an_unknown_fill_is_ignored(broker, caplog):
     broker.push_commission_and_fees_report(report)
 
     assert caplog.records == []
+
+
+def test_an_open_order_waits_for_the_first_bar(broker, sell_2_at_2_50):
+    [data] = broker.cerebro.datas
+    broker.broker_orders.put(sell_2_at_2_50)
+
+    data.__len__.return_value = 0
+    broker.next()
+    before_the_first_bar = broker.get_notification()
+    data.__len__.return_value = 1
+    broker.next()
+
+    assert before_the_first_bar is None
+    assert broker.get_notification().orderId == 2

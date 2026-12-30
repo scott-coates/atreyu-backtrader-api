@@ -505,9 +505,10 @@ class IBBroker(with_metaclass(MetaIBBroker, BrokerBase)):
             self.rebuild_after_reconnect()
 
     def next(self):
-        orders_empty = self.broker_orders.empty()
+        # strategies read prices when an order arrives, so wait for the first bar
+        orders_empty = self.broker_orders.empty() or len(self.cerebro.datas[0]) == 0
         now = time.time()
-        while not self.broker_orders.empty():
+        while not orders_empty and not self.broker_orders.empty():
             msg = self.broker_orders.get()
             self.rebuild_iborder_from_open_order(msg)
         if not orders_empty:
