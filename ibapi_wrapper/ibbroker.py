@@ -26,10 +26,7 @@ from copy import copy
 import datetime
 import threading
 import uuid
-import ibapi.contract
 import pytz
-import os
-import json
 import time
 
 # import ib.ext.Order
@@ -238,6 +235,9 @@ class IBOrder(OrderBase, ibapi.order.Order):
         return super().submit(*args, **kwargs)
 
 
+EXEC_TYPES = {ib_type: exec_type for exec_type, ib_type in IBOrder._IBOrdTypes.items()}
+
+
 class IBCommInfo(CommInfoBase):
     '''
     Commissions are calculated by ib, but the trades calculations in the
@@ -305,16 +305,11 @@ class IBBroker(with_metaclass(MetaIBBroker, BrokerBase)):
         # see push_ordererror - why rlock is needed
         self._lock_orders = threading.RLock()  # control access
         self.orderbyid = dict()  # orders by order id
-        self.loaded_orders = dict()  # orders loaded from file
-        self.received_orders = queue.Queue()  # orders received from broker
         self.executions = dict()  # notified executions
         self.ordstatus = collections.defaultdict(dict)
         self.notifs = queue.Queue()  # holds orders which are notified
         self.tonotify = collections.deque()  # hold oids to be notified
         self.broker_orders = queue.Queue()   # hold opened orders
-        self.save_path = kwargs.get("save_path", os.path.join(os.path.realpath(os.curdir), "TradeData"))
-        self.save_completed_path = os.path.abspath(os.path.join(self.save_path, "Completed"))
-        self.save_expire_path = os.path.abspath(os.path.join(self.save_path, "Expired"))
 
         self.is_requesting_open_orders = False
         self.request_open_orders_count = 0
@@ -467,12 +462,10 @@ class IBBroker(with_metaclass(MetaIBBroker, BrokerBase)):
 
         return self.submit(order)
 
-    def notify(self, order, save=True):
+    def notify(self, order):
         self.logger.debug(f"Notify order: {order}")
         self.notifs.put(order.clone())
         order.update_time = time.time()
-        if save:
-            self._save_order(order)
 
     def get_notification(self):
         try:
@@ -611,105 +604,30 @@ class IBBroker(with_metaclass(MetaIBBroker, BrokerBase)):
             self.logger.warning(f"Unknown status,  orderId: {msg.orderId}, order status: {msg.status}")
             pass
 
-    def rebuild_order(self, order_data):
-        dataname = order_data["dataname"]
-        stratname = order_data["stratname"]
-        data = self.cerebro.datasbyname[dataname]
-        # flat_strats = list(itertools.chain.from_iterable(self.cerebro.strats))
-        # strats_by_name =  {k[0].__name__:k for k in flat_strats}
-        # owner = strats_by_name[stratname][0] # the strats tuple is (class, empty, params)
-        strats_by_name =  {k.__class__.__name__:k for k in self.cerebro.runningstrats}
-        owner = strats_by_name.get(stratname, None)
-        size = order_data["size"]
-        price = order_data["price"]
-        pricelimit = order_data["pricelimit"]
-        action = order_data["action"]
-        ibstatus = order_data["ibstatus"]
-        order_type = order_data["order_type"]
-        tradeid = order_data["tradeid"]
-        client_id = order_data["client_id"]
-        order_id = order_data["order_id"]
-        valid = order_data["valid"]
-        good_till_date = order_data["good_till_date"]
-        perm_id = order_data["perm_id"]
-        tif = order_data["tif"]
-        status = order_data["status"]
-        exec_type = order_data["exec_type"]
-        create_time = order_data["create_time"]
-        update_time = order_data["update_time"]
-        uuid = order_data["uuid"]
-        ocaGroup = order_data["ocaGroup"]
-        contract = order_data["contract"]
-
-        if data is None:
-            self.logger.warning(f"We cannot find dataname {dataname} in cerebro, {order_id} {action} {ibstatus}, maybe changed the data config")
-            return None
-
-        ib_order = IBOrder(simulated=True, action=action, owner=owner, data=data, 
-                           size=size, price=price, pricelimit=pricelimit,
-                           exectype=exec_type, valid=None,
-                           tradeid=tradeid, 
-                           clientId=client_id, orderId=order_id)
-
-        ib_order.order_state.status = ibstatus
-        ib_order.valid = valid
-        ib_order.goodTillDate = good_till_date
-        ib_order.permId = perm_id
-        ib_order.tif = bytes(tif)
-        ib_order.status = status
-        ib_order.orderType = order_type
-        ib_order.p.simulated = False
-        ib_order.create_time = create_time
-        ib_order.update_time = update_time
-        ib_order.uuid = uuid
-        ib_order.ocaGroup = ocaGroup
-        
-        rebuild_contract  = ibapi.contract.Contract()
-        rebuild_contract.conId = contract["conId"]
-        rebuild_contract.symbol = contract["symbol"]
-        rebuild_contract.secType = contract["secType"]
-        rebuild_contract.lastTradeDateOrContractMonth = contract["lastTradeDateOrContractMonth"]
-        rebuild_contract.strike = contract["strike"]
-        rebuild_contract.right = contract["right"]
-        rebuild_contract.multiplier = contract["multiplier"]
-        rebuild_contract.exchange = contract["exchange"]
-        rebuild_contract.primaryExchange = contract["primaryExchange"]
-        rebuild_contract.currency = contract["currency"]
-        rebuild_contract.localSymbol = contract["localSymbol"]
-        rebuild_contract.tradingClass = contract["tradingClass"]
-        rebuild_contract.includeExpired = contract["includeExpired"]
-        rebuild_contract.secIdType = contract["secIdType"]
-        rebuild_contract.secId = contract["secId"]
-        rebuild_contract.comboLegsDescrip = contract["comboLegsDescrip"]
-        rebuild_contract.comboLegs = contract["comboLegs"]
-        rebuild_contract.deltaNeutralContract = contract["deltaNeutralContract"]
-        ib_order.contract = rebuild_contract
-
-        return ib_order
-
     def rebuild_iborder_from_open_order(self, msg):
         order_id = msg.orderId
-        contract = msg.contract
         order = msg.order # type ibapi.order.Order, won't have a cerebro strategy owner
-        order_status = msg.orderState.status
-        client_id = order.clientId
 
         # check the order data
-        if client_id != self.ib.clientId:
+        if order.clientId != self.ib.clientId:
             return
 
-        order_data = self._load_order(contract.symbol, client_id, order_id)
-        if order_data == None:
-            self.logger.error(f"ERROR: Cannot load order data from file, {order_id} {contract.symbol} {order_status}")
-            return
-        if order_data["order_id"] != order_id:
-            self.logger.error(f"ERROR: order data wrong, {order_data['order_id']} vs {order_id} {contract.symbol} {order_status}")
-            return
+        ib_order = IBOrder(
+            simulated=True,
+            action=order.action,
+            owner=self.cerebro.runningstrats[0],
+            data=self.cerebro.datas[0],
+            size=float(order.totalQuantity),
+            price=order.lmtPrice,
+            pricelimit=order.auxPrice,
+            exectype=EXEC_TYPES[order.orderType],
+        )
+        vars(ib_order).update(vars(order))  # ids, tif, ocaGroup, orderRef, trail
+        ib_order.contract = msg.contract
+        ib_order.order_state = msg.orderState
+        ib_order.status = Order.Accepted
+        ib_order.p.simulated = False
 
-        ib_order = self.rebuild_order(order_data)
-        if ib_order is None:
-            return
-        
         # todo - scott - determine where rebuild logic exists
         if order.trailingPercent:
             ib_order.trailpercent = order.trailingPercent / 100
@@ -718,44 +636,7 @@ class IBBroker(with_metaclass(MetaIBBroker, BrokerBase)):
         with self._lock_orders:
             self.orderbyid[order_id] = ib_order
 
-        self.notify(ib_order, False)
-
-    def check_order_existance(self):
-        received_orders = set()
-        while not self.received_orders.empty():
-            received_orders.add(self.received_orders.get())
-
-        # delete the orders that is expire or not exists
-        need_delete = []
-        for orderid, orderdata in self.loaded_orders.items():
-            if orderid not in received_orders:
-                orderdata["not_exists_cnt"] += 1
-                if orderdata["not_exists_cnt"] > 3:
-                    need_delete.append(orderid)
-
-        for orderid in need_delete:
-            # move the order to expire folder
-            filename = self.loaded_orders[orderid]["filename"]
-            if not os.path.exists(self.save_expire_path):
-                os.makedirs(self.save_expire_path)
-
-            index = 1
-            while True:
-                dest_name = f"{orderdata['symbol']}_{orderdata['client_id']}_{orderdata['order_id']}_{index}.json"
-                if not os.path.exists(os.path.join(self.save_expire_path, dest_name)):
-                    break
-                else:
-                    index += 1
-            dest_path = os.path.abspath(os.path.join(self.save_expire_path, dest_name))
-            src_path = os.path.join(self.save_path, filename)
-            if not os.path.exists(src_path):
-                self.logger.info(f"Cannot find the order file {src_path} for moving to expire folder {dest_path}")
-            else:
-                os.rename(src_path, os.path.join(self.save_expire_path, dest_path))
-                self.logger.info(f"Move the expired order {filename} to expire folder")
-            if orderid in self.orderbyid:
-                self.orderbyid.pop(orderid)
-            self.loaded_orders.pop(orderid)
+        self.notify(ib_order)
 
     def push_execution(self, ex):
         self.executions[ex.execId] = ex
@@ -888,11 +769,7 @@ class IBBroker(with_metaclass(MetaIBBroker, BrokerBase)):
                     need_request = True
             if need_request:
                 self.request_broker_orders()
-            else:
-                self.check_order_existance()
             return
-
-        self.received_orders.put(msg.orderId)
 
         has_order = False
         with self._lock_orders:
@@ -911,161 +788,6 @@ class IBBroker(with_metaclass(MetaIBBroker, BrokerBase)):
         # The same as the open order, we only need to recreate the non-existent orders
         self.push_openorder(msg)
 
-    def _load_order(self, symbol, client_id, order_id):
-        if not os.path.exists(self.save_path):
-            os.makedirs(self.save_path)
-        if not os.path.exists(self.save_completed_path):
-            os.makedirs(self.save_completed_path)
-        filename = f"{symbol}_{client_id}_{order_id}.json"
-        path = os.path.join(self.save_path, filename)
-        if not os.path.exists(path):
-            return None
-        order_data = json.load(open(path, "r"))
-        if order_data["valid"] is None:
-            order_data["valid"] = None
-        else:
-            time_str = order_data["valid"]
-            datetime_part, timezone_part = time_str.rsplit(' ', 1)
-            naive_time = datetime.datetime.strptime(datetime_part, "%Y-%m-%d %H:%M:%S")
-            timezone = pytz.timezone(timezone_part)
-            order_data["valid"] = timezone.localize(naive_time)
-        order_data["symbol"] = symbol
-        order_data["filename"] = filename
-        order_data["not_exists_cnt"] = 0
-        return order_data
-
-    def _save_order(self, order):
-        if not os.path.exists(self.save_path):
-            os.makedirs(self.save_path)
-        if not os.path.exists(self.save_completed_path):
-            os.makedirs(self.save_completed_path)
-        order_id = order.orderId
-        save_data = {
-            "order_id": order_id,
-            "client_id": order.clientId,
-            "dataname": order.data._name,
-            "stratname": order.owner.__class__.__name__,
-            "size": order.totalQuantity,
-            "price": order.lmtPrice,
-            "pricelimit": order.auxPrice,
-            "perm_id": order.permId,
-            "action": order.action,
-            "order_type": order.orderType,
-            "exec_type": order.exectype,
-            "tif": order.tif,
-            "good_till_date": order.goodTillDate,
-            "status": order.status,
-            "ibstatus": order.order_state.status,
-            "valid": order.valid.strftime("%Y-%m-%d %H:%M:%S %Z%z") if order.valid else None,
-            "tradeid": order.tradeid,
-            "symbol": order.contract.symbol,
-            "con_id": order.contract.conId,
-            "sec_type": order.contract.secType,
-            "currency": order.contract.currency,
-            "exchange": order.contract.exchange,
-            "create_time": order.create_time,
-            "update_time": order.update_time,
-            # "uuid": order.uuid,
-            "uuid": order_id,
-            "ocaGroup": order.ocaGroup,
-            "contract": order.contract.__dict__, # the obj itself is not serializable
-        }
-        filename = f"{order.contract.symbol}_{order.clientId}_{order_id}.json"
-        save_path = os.path.join(self.save_path, filename)
-        json.dump(save_data, open(save_path, "w"))
-
-        self.check_completed_orders(save_data)
-
-    def check_expired_orders(self, order_data):
-        tif = order_data.get("tif", None)
-        if tif == "GTD":
-            date_string = order_data.get("good_till_date", None)
-            tz_string = date_string.split(" ")[-1]
-            date_string = date_string[0:date_string.rfind(" ")]
-            end_dt = datetime.datetime.strptime(date_string, "%Y%m%d %H:%M:%S")
-            now_dt = datetime.datetime.now(pytz.timezone(tz_string))
-            end_dt = pytz.timezone(tz_string).localize(end_dt)
-            if end_dt >= now_dt:
-                return False
-        else:
-            return False
-
-        src_filename = f"{order_data['symbol']}_{order_data['client_id']}_{order_data['order_id']}.json"
-        index = 1
-        while True:
-            filename = f"{order_data['symbol']}_{order_data['client_id']}_{order_data['order_id']}_{index}.json"
-            if not os.path.exists(os.path.join(self.save_expire_path, filename)):
-                break
-            else:
-                index += 1
-        dest_path = os.path.abspath(os.path.join(self.save_expire_path, filename))
-        # move
-        os.rename(os.path.join(self.save_path, src_filename), dest_path)
-        self.logger.info(f"Order({order_data['symbol']}_{order_data['client_id']}_{order_data['order_id']}) move to Expired directory.")
-        return True
-
-    def check_completed_orders(self, order_data):
-        if order_data["ibstatus"] not in (self.FILLED, self.CANCELLED, self.INACTIVE, self.APICANCELLED):
-            return
-
-        src_filename = f"{order_data['symbol']}_{order_data['client_id']}_{order_data['order_id']}.json"
-        index = 1
-        while True:
-            filename = f"{order_data['symbol']}_{order_data['client_id']}_{order_data['order_id']}_{index}.json"
-            if not os.path.exists(os.path.join(self.save_completed_path, filename)):
-                break
-            else:
-                index += 1
-        dest_path = os.path.abspath(os.path.join(self.save_completed_path, filename))
-        src_file = os.path.join(self.save_path, src_filename)
-        # move
-        if os.path.exists(src_file):
-            os.rename(src_file, dest_path)
-            self.logger.info(f"Order({order_data['symbol']}_{order_data['client_id']}_{order_data['order_id']}) move to Completed directory.")
-        else:
-            self.logger.info(f"Order({order_data['symbol']}_{order_data['client_id']}_{order_data['order_id']}) Cannot move to Completed directory.")
-
-    def load_orders(self):
-        '''
-        load all opened orders from file and insert into order list
-        and request the broker for all opened orders to determine the status of each order
-        '''
-        self.logger.info("Start load local orders")
-        orders_dir = os.path.realpath(self.save_path)
-        for file in os.listdir(orders_dir):
-            if file.endswith(".json"):
-                # filename is like: MSFT_1_1.json
-                name_list = file.split(".")[0].split("_")
-                symbol = name_list[0]
-                client_id = int(name_list[1])
-                order_id = name_list[2]
-                if client_id != self.ib.clientId:
-                    continue
-                order_data = self._load_order(symbol, client_id, order_id)
-                self.loaded_orders[int(order_id)] = order_data
-
-        for order_data in self.loaded_orders.values():
-            if order_data["ibstatus"] in (self.FILLED, self.CANCELLED, self.INACTIVE, self.APICANCELLED):
-                # the order is already completed, no need to rebuild
-                self.logger.info(f"Order({order_data['symbol']}_{order_data['client_id']}_{order_data['order_id']}) is already completed, no need to rebuild.")
-                # move the file to another directory
-                self.check_completed_orders(order_data)
-                continue
-            else:
-                if self.check_expired_orders(order_data):
-                    continue
-            ib_order = self.rebuild_order(order_data)
-            if ib_order is None:
-                continue
-            if ib_order.orderId not in self.orderbyid:
-                self.orderbyid[ib_order.orderId] = ib_order
-                self.notify(ib_order)
-
-        self.logger.info("End load local orders")
-
-        # request all opened orders to update the order status
-        self.request_broker_orders()
-
     def request_broker_orders(self):
         '''
         request all opened orders from broker
@@ -1080,7 +802,6 @@ class IBBroker(with_metaclass(MetaIBBroker, BrokerBase)):
         self.ib.reqOpenOrders()
         self.request_open_orders_count = 0
         self.request_open_orders_time = time.time()
-        self.received_orders.queue.clear()
         self.logger.info("Start request open orders and completed orders from broker")
 
     def rebuild_after_reconnect(self):
