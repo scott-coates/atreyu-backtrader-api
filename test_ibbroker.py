@@ -15,12 +15,17 @@ from ibapi_wrapper.ibdata import IBData
 from ibapi_wrapper.ibstore import IBStore
 
 
+CANCELLED = SimpleNamespace(orderId=2, status="Cancelled", filled=0)
+
+
 @pytest.fixture
 def broker():
     broker = IBBroker()
     broker.ib = MagicMock(spec=IBStore)
     broker.ib.clientId = 13
+    broker.ib.data_is_lost.return_value = False
     data = MagicMock(spec=IBData)
+    data.__len__.return_value = 1
     data.tradecontract = Contract()
     data.datetime = MagicMock(spec=bt.LineBuffer)
     broker.cerebro = MagicMock(spec=bt.Cerebro)
@@ -74,15 +79,19 @@ def test_a_commission_report_for_an_unknown_fill_is_ignored(broker, caplog):
     assert caplog.records == []
 
 
-def test_an_open_order_waits_for_the_first_bar(broker, sell_2_at_2_50):
+def test_open_orders_reach_strategies_with_the_first_bar(broker, sell_2_at_2_50):
     [data] = broker.cerebro.datas
-    broker.broker_orders.put(sell_2_at_2_50)
-
     data.__len__.return_value = 0
+    broker.push_openorder(sell_2_at_2_50)
     broker.next()
     before_the_first_bar = broker.get_notification()
+    broker.push_orderstatus(CANCELLED)
+    broker.next()
+
     data.__len__.return_value = 1
     broker.next()
 
     assert before_the_first_bar is None
-    assert broker.get_notification().orderId == 2
+    assert broker.get_notification().status == Order.Accepted
+    assert broker.get_notification().status == Order.Cancelled
+    assert broker.get_notification() is None

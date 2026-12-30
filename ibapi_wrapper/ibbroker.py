@@ -468,7 +468,12 @@ class IBBroker(with_metaclass(MetaIBBroker, BrokerBase)):
         self.notifs.put(order.clone())
         order.update_time = time.time()
 
+    def _has_first_bar(self):
+        return len(self.cerebro.datas[0]) > 0
+
     def get_notification(self):
+        if not self._has_first_bar():  # strategies read prices when an order arrives
+            return None
         try:
             return self.notifs.get(False)
         except queue.Empty:
@@ -505,10 +510,9 @@ class IBBroker(with_metaclass(MetaIBBroker, BrokerBase)):
             self.rebuild_after_reconnect()
 
     def next(self):
-        # strategies read prices when an order arrives, so wait for the first bar
-        orders_empty = self.broker_orders.empty() or len(self.cerebro.datas[0]) == 0
+        orders_empty = self.broker_orders.empty()
         now = time.time()
-        while not orders_empty and not self.broker_orders.empty():
+        while not self.broker_orders.empty():
             msg = self.broker_orders.get()
             self.rebuild_iborder_from_open_order(msg)
         if not orders_empty:
@@ -529,7 +533,8 @@ class IBBroker(with_metaclass(MetaIBBroker, BrokerBase)):
             self.check_connection_time = time.time()
             self.ib.reqCurrentTime()
 
-        self.notifs.put(None)  # mark notificatino boundary
+        if self._has_first_bar():
+            self.notifs.put(None)  # mark notificatino boundary
 
     # Order statuses in msg
     (SUBMITTED, FILLED, CANCELLED, INACTIVE,
