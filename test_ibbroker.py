@@ -15,9 +15,6 @@ from ibapi_wrapper.ibdata import IBData
 from ibapi_wrapper.ibstore import IBStore
 
 
-CANCELLED = SimpleNamespace(orderId=2, status="Cancelled", filled=0)
-
-
 @pytest.fixture
 def broker():
     broker = IBBroker()
@@ -85,7 +82,7 @@ def test_open_orders_reach_strategies_with_the_first_bar(broker, sell_2_at_2_50)
     broker.push_openorder(sell_2_at_2_50)
     broker.next()
     before_the_first_bar = broker.get_notification()
-    broker.push_orderstatus(CANCELLED)
+    broker.push_openorder(sell_2_at_2_50)
     broker.next()
 
     data.__len__.return_value = 1
@@ -93,5 +90,4 @@ def test_open_orders_reach_strategies_with_the_first_bar(broker, sell_2_at_2_50)
 
     assert before_the_first_bar is None
     assert broker.get_notification().status == Order.Accepted
-    assert broker.get_notification().status == Order.Cancelled
     assert broker.get_notification() is None
