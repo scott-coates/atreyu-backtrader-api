@@ -40,6 +40,7 @@ from ibapi.client import EClient
 from ibapi.wrapper import EWrapper
 from ibapi.contract import Contract
 from ibapi.common import TickAttrib
+from ibapi.execution import ExecutionFilter
 from enum import Enum, auto
 import logging
 import pytz
@@ -906,6 +907,7 @@ class IBStore(with_metaclass(MetaSingleton, object)):
         self.positions = collections.defaultdict(Position)  # actual positions
 
         self._tickerId = itertools.count(self.REQIDBASE)  # unique tickerIds
+        self.executions_req_id = None
         self.orderid = None  # next possible orderid (will be itertools.count)
 
         self.cdetails = collections.defaultdict(list)  # hold cdetails requests
@@ -2053,11 +2055,19 @@ class IBStore(with_metaclass(MetaSingleton, object)):
     def completedOrders(self, msg):
         self.broker.push_completedorders(msg)
     
+    def reqExecutions(self):
+        mine = ExecutionFilter()
+        mine.clientId = self.clientId
+        self.executions_req_id = self.nextTickerId()
+        self.conn.reqExecutions(self.executions_req_id, mine)
+
     def execDetails(self, reqId, contract, execution):
         '''Receive execDetails'''
         execution.shares = float(execution.shares)
         execution.cumQty = float(execution.cumQty)
-        self.broker.push_execution(execution)
+        self.notifs.put((execution, (), {}))
+        if reqId != self.executions_req_id:  # requested fills are already in the position
+            self.broker.push_execution(execution)
     
     def orderStatus(self, msg):
         '''Receive the event ``orderStatus``'''
